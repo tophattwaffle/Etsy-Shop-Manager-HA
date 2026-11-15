@@ -15,7 +15,8 @@ from .coordinator import EtsyShopManagerCoordinator
 SET_MADE_SCHEMA = vol.Schema(
     {
         vol.Required(ATTR_RECEIPT_ID): vol.All(vol.Coerce(str), vol.Match(r"^\d+$")),
-        vol.Required(ATTR_TRANSACTION_ID): vol.All(vol.Coerce(str), vol.Match(r"^\d+$")),
+        # An item ("9001"), or one piece of an item the app split into pieces ("9001-2").
+        vol.Required(ATTR_TRANSACTION_ID): vol.All(vol.Coerce(str), vol.Match(r"^\d+(-\d+)?$")),
         vol.Required(ATTR_MADE): vol.All(vol.Coerce(int), vol.Range(min=0)),
     }
 )

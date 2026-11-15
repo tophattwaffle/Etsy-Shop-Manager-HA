@@ -29,6 +29,8 @@ For each shop connected in the app:
 - An action, **Mark item made** (`etsy_shop_manager.set_made`, integration 0.4.0 or later), with `receipt_id`,
   `transaction_id` and `made` (units made, 0 to unmark). It saves the mark in the app, the same mark the app's Orders
   and To make pages set, and the sensor shows it right away. Nothing is sent to Etsy. The card's Made checkboxes use it.
+  When the app has split an item into pieces, each piece is its own item with an id like `9001-2`; from 0.6.1 the
+  action takes those ids too.
 
 Shops connected in the app later get their sensor automatically at the next update.
 
