@@ -1,6 +1,7 @@
 """Config flow, sensors, new-order events and the set_made action against a mocked service."""
 
 import pytest
+import voluptuous as vol
 
 from homeassistant import config_entries
 from homeassistant.const import CONF_API_KEY, CONF_URL
@@ -201,6 +202,38 @@ async def test_set_made_saves_in_the_app_and_shows_at_once(hass: HomeAssistant, 
     # The card sees it without waiting for the next poll.
     state = hass.states.get("sensor.shopone_open_orders")
     assert state.attributes["open_orders"][0]["items"][0]["made_quantity"] == 1
+
+
+async def test_set_made_marks_one_piece_of_a_split_item(hass: HomeAssistant, aioclient_mock) -> None:
+    split = order("1")
+    split["items"] = [
+        {**split["items"][0], "transaction_id": "10-1"},
+        {**split["items"][0], "transaction_id": "10-2"},
+    ]
+    await _setup(hass, aioclient_mock, shops=[shop_payload("42", "ShopOne", [split])])
+    aioclient_mock.post(
+        f"{URL}/api/v1/orders/1/items/10-2/made", json={"receipt_id": "1", "transaction_id": "10-2", "made_quantity": 1}
+    )
+
+    response = await hass.services.async_call(
+        DOMAIN, "set_made", {"receipt_id": "1", "transaction_id": "10-2", "made": 1}, blocking=True, return_response=True
+    )
+
+    assert response == {"receipt_id": "1", "transaction_id": "10-2", "made_quantity": 1}
+    items = hass.states.get("sensor.shopone_open_orders").attributes["open_orders"][0]["items"]
+    assert [i["made_quantity"] for i in items] == [0, 1]
+
+
+@pytest.mark.parametrize("transaction_id", ["10-", "-1", "10-1-2", "10/../x", "abc"])
+async def test_set_made_refuses_a_malformed_item_id(hass: HomeAssistant, aioclient_mock, transaction_id: str) -> None:
+    await _setup(hass, aioclient_mock)
+    calls = len(aioclient_mock.mock_calls)
+
+    with pytest.raises(vol.Invalid):
+        await hass.services.async_call(
+            DOMAIN, "set_made", {"receipt_id": "1", "transaction_id": transaction_id, "made": 1}, blocking=True
+        )
+    assert len(aioclient_mock.mock_calls) == calls
 
 
 async def test_set_made_reports_an_unknown_item(hass: HomeAssistant, aioclient_mock) -> None:

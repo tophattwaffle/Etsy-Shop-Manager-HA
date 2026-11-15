@@ -48,9 +48,12 @@ class EtsyShopManagerApi:
 
     async def async_set_made(self, receipt_id: str, transaction_id: str, made: int) -> int:
         """Marks how many units of one order item are made (the card's Made checkboxes; kept in the app, never sent
-        to Etsy). Returns the count the app saved, which it caps to the item's quantity."""
+        to Etsy). Returns the count the app saved, which it caps to the item's quantity. The item is Etsy's
+        transaction id ("9001"), or one piece of an item the app split into pieces ("9001-2")."""
+        item, _, piece = str(transaction_id).partition("-")
+        item_id = f"{int(item)}-{int(piece)}" if piece else f"{int(item)}"
         data = await self._request(
-            "POST", f"/orders/{int(receipt_id)}/items/{int(transaction_id)}/made", {"made": max(0, int(made))}
+            "POST", f"/orders/{int(receipt_id)}/items/{item_id}/made", {"made": max(0, int(made))}
         )
         return int(data.get("made_quantity", made))
 
