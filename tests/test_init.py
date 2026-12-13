@@ -13,7 +13,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry, async_
 
 from custom_components.etsy_shop_manager.const import CONF_SCAN_INTERVAL, CONF_VERIFY_SSL, DOMAIN, EVENT_NEW_ORDER
 
-from .conftest import API_KEY, URL, mock_service, order, shop_payload
+from .conftest import API_KEY, URL, mock_service, notification, notifications_payload, order, shop_payload
 
 SHOPS = [shop_payload("42", "ShopOne", [order("1")]), shop_payload("43", "ShopTwo", [])]
 
@@ -70,7 +70,7 @@ async def test_sensor_per_shop_with_card_attributes(hass: HomeAssistant, aioclie
     assert one.attributes["items_needed"][0]["title"] == "Galaxy vase"
 
     names = {d.name for d in dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)}
-    assert names == {"ShopOne", "ShopTwo"}
+    assert names == {"ShopOne", "ShopTwo", "Etsy Shop Manager"}
 
 
 async def test_new_order_fires_event_only_after_first_poll(hass: HomeAssistant, aioclient_mock) -> None:
@@ -264,3 +264,101 @@ async def test_sensor_address_alerts_attribute(hass: HomeAssistant, aioclient_mo
 
     entity = hass.data["entity_components"]["sensor"].get_entity("sensor.shopone_open_orders")
     assert "address_alerts" in entity._unrecorded_attributes
+
+
+async def test_notifications_sensor_states_icons_and_attributes(hass: HomeAssistant, aioclient_mock) -> None:
+    entry = await _setup(hass, aioclient_mock)
+    sensor = hass.states.get("sensor.etsy_shop_manager_notifications")
+    assert sensor is not None
+    assert sensor.state == "0"
+    assert sensor.attributes["icon"] == "mdi:bell-outline"
+    assert sensor.attributes["app_url"] == URL
+    assert sensor.attributes["notifications"] == []
+
+    entity = hass.data["entity_components"]["sensor"].get_entity("sensor.etsy_shop_manager_notifications")
+    assert "notifications" in entity._unrecorded_attributes
+    assert "colors" in entity._unrecorded_attributes
+
+    # Warning alert changes icon to bell-badge.
+    warn_item = notification(10, severity="warning")
+    mock_service(aioclient_mock, SHOPS, notifications=notifications_payload([warn_item]))
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    sensor = hass.states.get("sensor.etsy_shop_manager_notifications")
+    assert sensor.state == "1"
+    assert sensor.attributes["icon"] == "mdi:bell-badge"
+    assert sensor.attributes["warning_count"] == 1
+    assert sensor.attributes["notifications"][0]["title"] == warn_item["title"]
+
+    # Critical alert changes icon to bell-alert.
+    crit_item = notification(11, event="ShopNeedsReauth", severity="critical", title="Reconnect required")
+    mock_service(aioclient_mock, SHOPS, notifications=notifications_payload([warn_item, crit_item]))
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    sensor = hass.states.get("sensor.etsy_shop_manager_notifications")
+    assert sensor.state == "2"
+    assert sensor.attributes["icon"] == "mdi:bell-alert"
+    assert sensor.attributes["critical_count"] == 1
+
+
+async def test_dismiss_notification_and_reappear_on_next_poll(hass: HomeAssistant, aioclient_mock) -> None:
+    bom_alert = notification(42, event="OrderBomNeedsPick", severity="warning", reappears_until_resolved=True)
+    mock_service(aioclient_mock, SHOPS, notifications=notifications_payload([bom_alert]))
+    entry = MockConfigEntry(
+        domain=DOMAIN, unique_id=URL, data={CONF_URL: URL, CONF_API_KEY: API_KEY, CONF_VERIFY_SSL: True}
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    aioclient_mock.post(f"{URL}/api/v1/notifications/42/dismiss", json={"ok": True, "id": 42, "dismissed": True})
+    response = await hass.services.async_call(
+        DOMAIN, "dismiss_notification", {"notification_id": 42}, blocking=True, return_response=True
+    )
+    assert response == {"ok": True, "id": 42, "dismissed": True}
+
+    # Optimistically removed right away.
+    sensor = hass.states.get("sensor.etsy_shop_manager_notifications")
+    assert sensor.state == "0"
+    assert sensor.attributes["notifications"] == []
+
+    # Reappears on the next poll while unresolved in the app.
+    mock_service(aioclient_mock, SHOPS, notifications=notifications_payload([bom_alert]))
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    sensor = hass.states.get("sensor.etsy_shop_manager_notifications")
+    assert sensor.state == "1"
+    assert sensor.attributes["notifications"][0]["id"] == 42
+
+
+async def test_dismiss_all_notifications(hass: HomeAssistant, aioclient_mock) -> None:
+    items = [notification(1), notification(2)]
+    mock_service(aioclient_mock, SHOPS, notifications=notifications_payload(items))
+    entry = MockConfigEntry(
+        domain=DOMAIN, unique_id=URL, data={CONF_URL: URL, CONF_API_KEY: API_KEY, CONF_VERIFY_SSL: True}
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    aioclient_mock.post(f"{URL}/api/v1/notifications/dismiss-all", json={"ok": True, "dismissed_count": 2})
+    response = await hass.services.async_call(
+        DOMAIN, "dismiss_all_notifications", {}, blocking=True, return_response=True
+    )
+    assert response == {"ok": True, "dismissed_count": 2}
+    assert hass.states.get("sensor.etsy_shop_manager_notifications").state == "0"
+
+
+async def test_older_app_without_notifications_endpoint_marks_sensor_unavailable(hass: HomeAssistant, aioclient_mock) -> None:
+    mock_service(aioclient_mock, SHOPS, notifications_status=404)
+    entry = MockConfigEntry(
+        domain=DOMAIN, unique_id=URL, data={CONF_URL: URL, CONF_API_KEY: API_KEY, CONF_VERIFY_SSL: True}
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.shopone_open_orders").state == "1"
+    assert hass.states.get("sensor.etsy_shop_manager_notifications").state == "unavailable"

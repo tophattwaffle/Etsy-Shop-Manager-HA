@@ -18,3 +18,15 @@ set_made:
           min: 0
           max: 999
           mode: box
+
+dismiss_notification:
+  fields:
+    notification_id:
+      required: true
+      example: 42
+      selector:
+        number:
+          min: 1
+          mode: box
+
+dismiss_all_notifications: {}

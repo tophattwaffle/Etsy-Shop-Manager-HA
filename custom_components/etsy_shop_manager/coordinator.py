@@ -13,10 +13,16 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .api import CannotConnect, EtsyShopManagerApi, InvalidAuth
+from .api import CannotConnect, EtsyShopManagerApi, InvalidAuth, NotFound
 from .const import DOMAIN, EVENT_NEW_ORDER, STALE_DATA_GRACE, scan_interval
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def hub_device_identifier(entry: ConfigEntry) -> tuple[str, str]:
+    """Device registry identifier for the Etsy Shop Manager service itself."""
+    return (DOMAIN, f"{entry.entry_id}_hub")
+
 
 def shop_device_identifier(entry: ConfigEntry, shop_id: str) -> tuple[str, str]:
     """Device registry identifier for one shop of this config entry."""
@@ -53,6 +59,8 @@ class EtsyShopManagerCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
         self._last_success = None
         # The order color list from the app (colors, metallic, random_words), passed to the card unchanged.
         self.color_config: dict[str, Any] | None = None
+        # Visual notifications feed from /api/v1/notifications (None if the app is older and returns 404).
+        self.notifications: dict[str, Any] | None = None
 
     async def _async_update_data(self) -> dict[str, dict[str, Any]]:
         try:
@@ -65,17 +73,66 @@ class EtsyShopManagerCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
                 return self.data
             raise UpdateFailed(f"Can't reach Etsy Shop Manager: {err}") from err
 
+        try:
+            notifications: dict[str, Any] | None = await self.api.async_get_notifications()
+        except NotFound:
+            notifications = None
+        except CannotConnect as err:
+            _LOGGER.debug("Could not refresh notifications (%s); keeping previous notifications", err)
+            notifications = self.notifications
+
         shops = payload.get("shops") or []
         data = {str(shop["shop_id"]): shop for shop in shops if shop.get("shop_id") is not None}
         color_config = payload.get("color_config") or None
-        if color_config != self.color_config:
+        color_changed = color_config != self.color_config
+        if color_changed:
             self.color_config = color_config
-            # always_update=False skips listeners when the orders are unchanged, so tell them about the colors.
-            if data == self.data:
-                self.async_update_listeners()
+        notifications_changed = notifications != self.notifications
+        if notifications_changed:
+            self.notifications = notifications
+        # always_update=False skips listeners when the orders are unchanged, so tell them about color/notification updates.
+        if (color_changed or notifications_changed) and data == self.data:
+            self.async_update_listeners()
         self._last_success = dt_util.utcnow()
         self._announce_new_orders(data)
         return data
+
+    def has_notification(self, notification_id: int) -> bool:
+        """Whether this entry currently holds that notification id."""
+        items = (self.notifications or {}).get("notifications") or []
+        return any(int(n.get("id", -1)) == int(notification_id) for n in items if n.get("id") is not None)
+
+    @callback
+    def async_remove_notification(self, notification_id: int) -> None:
+        """Drop a dismissed notification from coordinator state at once without waiting for the next poll."""
+        if self.notifications is None:
+            return
+        existing = self.notifications.get("notifications") or []
+        items = [n for n in existing if n.get("id") is None or int(n["id"]) != int(notification_id)]
+        if len(items) == len(existing):
+            return
+        updated = copy.deepcopy(self.notifications)
+        updated["notifications"] = items
+        updated["active_count"] = len(items)
+        updated["unread_count"] = len(items)
+        updated["critical_count"] = sum(1 for n in items if n.get("severity") == "critical")
+        updated["warning_count"] = sum(1 for n in items if n.get("severity") == "warning")
+        self.notifications = updated
+        self.async_update_listeners()
+
+    @callback
+    def async_clear_notifications(self) -> None:
+        """Clear active notifications from coordinator state at once without waiting for the next poll."""
+        if self.notifications is None:
+            return
+        updated = copy.deepcopy(self.notifications)
+        updated["notifications"] = []
+        updated["active_count"] = 0
+        updated["unread_count"] = 0
+        updated["critical_count"] = 0
+        updated["warning_count"] = 0
+        self.notifications = updated
+        self.async_update_listeners()
 
     def has_receipt(self, receipt_id: str) -> bool:
         """Whether one of this entry's shops has that order open."""

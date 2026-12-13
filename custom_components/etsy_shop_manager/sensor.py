@@ -10,7 +10,12 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .coordinator import EtsyShopManagerConfigEntry, EtsyShopManagerCoordinator, shop_device_identifier
+from .coordinator import (
+    EtsyShopManagerConfigEntry,
+    EtsyShopManagerCoordinator,
+    hub_device_identifier,
+    shop_device_identifier,
+)
 
 # Passed through from the service unchanged: the shape the etsy-orders-card (and the old etsyapp sensor) uses.
 _PAYLOAD_ATTRIBUTES = (
@@ -39,6 +44,7 @@ async def async_setup_entry(
             async_add_entities(EtsyOpenOrdersSensor(coordinator, shop_id) for shop_id in new)
 
     add_new_shops()
+    async_add_entities([EtsyNotificationsSensor(coordinator)])
     entry.async_on_unload(coordinator.async_add_listener(add_new_shops))
 
 
@@ -97,3 +103,62 @@ class EtsyOpenOrdersSensor(CoordinatorEntity[EtsyShopManagerCoordinator], Sensor
         if self.coordinator.color_config is not None:
             attributes["color_config"] = self.coordinator.color_config
         return attributes
+
+
+class EtsyNotificationsSensor(CoordinatorEntity[EtsyShopManagerCoordinator], SensorEntity):
+    """Active visual notifications from Etsy Shop Manager."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "notifications"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = "notifications"
+    _unrecorded_attributes = frozenset({"notifications", "colors"})
+
+    def __init__(self, coordinator: EtsyShopManagerCoordinator) -> None:
+        super().__init__(coordinator)
+        entry = coordinator.config_entry
+        self._attr_unique_id = f"{entry.entry_id}_notifications"
+        self._attr_device_info = DeviceInfo(
+            identifiers={hub_device_identifier(entry)},
+            name="Etsy Shop Manager",
+            manufacturer="Etsy Shop Manager",
+            model="Service",
+            configuration_url=coordinator.api.base_url,
+        )
+
+    @property
+    def _payload(self) -> dict[str, Any] | None:
+        return self.coordinator.notifications
+
+    @property
+    def available(self) -> bool:
+        return super().available and self._payload is not None
+
+    @property
+    def native_value(self) -> int | None:
+        payload = self._payload
+        return None if payload is None else int(payload.get("active_count", 0))
+
+    @property
+    def icon(self) -> str:
+        payload = self._payload or {}
+        if int(payload.get("critical_count", 0)) > 0:
+            return "mdi:bell-alert"
+        if int(payload.get("active_count", 0)) > 0:
+            return "mdi:bell-badge"
+        return "mdi:bell-outline"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        payload = self._payload or {}
+        app_url = payload.get("app_url") or self.coordinator.api.base_url
+        return {
+            "active_count": int(payload.get("active_count", 0)),
+            "unread_count": int(payload.get("unread_count", 0)),
+            "critical_count": int(payload.get("critical_count", 0)),
+            "warning_count": int(payload.get("warning_count", 0)),
+            "generated_at": payload.get("generated_at"),
+            "colors": payload.get("colors") or {},
+            "notifications": payload.get("notifications") or [],
+            "app_url": str(app_url).rstrip("/"),
+        }

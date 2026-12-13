@@ -49,6 +49,9 @@
     "sensor": {
       "open_orders": {
         "name": "Open orders"
+      },
+      "notifications": {
+        "name": "Notifications"
       }
     }
   },
@@ -70,6 +73,20 @@
           "description": "How many units of the item are made (0 unmarks it). More than the quantity counts as all of them."
         }
       }
+    },
+    "dismiss_notification": {
+      "name": "Dismiss notification",
+      "description": "Dismisses one visual notification in Etsy Shop Manager.",
+      "fields": {
+        "notification_id": {
+          "name": "Notification ID",
+          "description": "The notification id from sensor.etsy_shop_manager_notifications."
+        }
+      }
+    },
+    "dismiss_all_notifications": {
+      "name": "Dismiss all notifications",
+      "description": "Dismisses all active visual notifications in Etsy Shop Manager."
     }
   },
   "device_automation": {

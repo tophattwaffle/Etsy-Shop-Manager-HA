@@ -34,6 +34,17 @@ For each shop connected in the app:
 
 Shops connected in the app later get their sensor automatically at the next update.
 
+For the service itself (integration 0.7.0 or later):
+
+- A **Notifications** sensor (`sensor.etsy_shop_manager_notifications`). Its state is the number of active visual
+  notifications (`active_count`). Attributes carry `active_count`, `unread_count`, `critical_count`, `warning_count`,
+  `generated_at`, `colors`, `app_url`, and `notifications[]` (`notifications` and `colors` are kept out of the
+  recorder).
+- Actions **Dismiss notification** (`etsy_shop_manager.dismiss_notification`, with `notification_id`) and **Dismiss
+  all notifications** (`etsy_shop_manager.dismiss_all_notifications`), used by `etsy-shop-manager-notifications-card`
+  and automations. Alerts marked `reappears_until_resolved` (such as orders whose BOM still needs picking) will
+  reappear on the next app sweep until resolved in the app.
+
 ## Install
 
 **HACS:** add `https://github.com/tophattwaffle/Etsy-Shop-Manager-HA` in HACS → ⋮ → Custom repositories (category *Integration*),
