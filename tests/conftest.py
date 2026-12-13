@@ -66,7 +66,67 @@ def shop_payload(shop_id: str, name: str, orders: list[dict], address_alerts: li
     }
 
 
-def mock_service(aioclient_mock, shops: list[dict], status: int = 200, color_config: dict | None = None) -> None:
+def notification(
+    notification_id: int = 1,
+    event: str = "OrderBomNeedsPick",
+    severity: str = "warning",
+    title: str = "Pick BOM parts · #1",
+    message: str = "Buyer 1 · Key Switch — pick sub-items so workshop stock stays accurate.",
+    reappears_until_resolved: bool = True,
+) -> dict:
+    return {
+        "id": notification_id,
+        "event": event,
+        "category": "Orders",
+        "severity": severity,
+        "accent_color": "#e5a13a" if severity == "warning" else "#ef6b5b" if severity == "critical" else "#5aa2ee",
+        "title": title,
+        "message": message,
+        "dedupe_key": f"order:{notification_id}:bom-needs-pick",
+        "shop_id": "42",
+        "shop_name": "ShopOne",
+        "receipt_id": "1",
+        "listing_id": None,
+        "action_url": "orders?q=1",
+        "has_image": True,
+        "image_url": "https://i.etsystatic.com/x.jpg",
+        "occurrence_count": 1,
+        "is_dismissed": False,
+        "is_resolved": False,
+        "auto_resolved": False,
+        "reappears_until_resolved": reappears_until_resolved,
+        "created_at_ts": 1760900000,
+        "updated_at_ts": 1760900000,
+    }
+
+
+def notifications_payload(items: list[dict] | None = None, app_url: str | None = URL) -> dict:
+    items = items or []
+    return {
+        "generated_at": 1760900000,
+        "app_url": app_url,
+        "active_count": len(items),
+        "unread_count": len(items),
+        "critical_count": sum(1 for i in items if i.get("severity") == "critical"),
+        "warning_count": sum(1 for i in items if i.get("severity") == "warning"),
+        "colors": {
+            "info": "#5aa2ee",
+            "success": "#5cc98d",
+            "warning": "#e5a13a",
+            "critical": "#ef6b5b",
+        },
+        "notifications": items,
+    }
+
+
+def mock_service(
+    aioclient_mock,
+    shops: list[dict],
+    status: int = 200,
+    color_config: dict | None = None,
+    notifications: dict | None = None,
+    notifications_status: int | None = None,
+) -> None:
     aioclient_mock.clear_requests()
     aioclient_mock.get(
         f"{URL}/api/v1/shops",
@@ -77,3 +137,8 @@ def mock_service(aioclient_mock, shops: list[dict], status: int = 200, color_con
     if color_config is not None:
         payload["color_config"] = color_config
     aioclient_mock.get(f"{URL}/api/v1/open-orders", status=status, json=payload)
+    aioclient_mock.get(
+        f"{URL}/api/v1/notifications?include_dismissed=false&limit=50",
+        status=notifications_status if notifications_status is not None else status,
+        json=notifications if notifications is not None else notifications_payload(),
+    )

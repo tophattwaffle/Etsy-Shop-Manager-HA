@@ -36,6 +36,11 @@ class EtsyShopManagerApi:
         self._url = normalize_url(url)
         self._api_key = api_key
 
+    @property
+    def base_url(self) -> str:
+        """Normalized base URL of the Etsy Shop Manager service."""
+        return self._url
+
     async def async_get_shops(self) -> list[dict[str, Any]]:
         """The connected shops (used to validate the connection)."""
         data = await self._request("GET", "/shops")
@@ -56,6 +61,20 @@ class EtsyShopManagerApi:
             "POST", f"/orders/{int(receipt_id)}/items/{item_id}/made", {"made": max(0, int(made))}
         )
         return int(data.get("made_quantity", made))
+
+    async def async_get_notifications(self, limit: int = 50) -> dict[str, Any]:
+        """Active visual notifications from the app's VisualFeed channel."""
+        return await self._request("GET", f"/notifications?include_dismissed=false&limit={max(1, int(limit))}")
+
+    async def async_dismiss_notification(self, notification_id: int) -> bool:
+        """Dismisses one visual notification in the app."""
+        data = await self._request("POST", f"/notifications/{int(notification_id)}/dismiss")
+        return bool(data.get("dismissed", False))
+
+    async def async_dismiss_all_notifications(self) -> int:
+        """Dismisses all active visual notifications in the app."""
+        data = await self._request("POST", "/notifications/dismiss-all")
+        return int(data.get("dismissed_count", 0))
 
     async def _request(self, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         try:

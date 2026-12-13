@@ -28,6 +28,11 @@ ATTR_RECEIPT_ID = "receipt_id"
 ATTR_TRANSACTION_ID = "transaction_id"
 ATTR_MADE = "made"
 
+# Notification dismissal actions (the notifications card).
+SERVICE_DISMISS_NOTIFICATION = "dismiss_notification"
+SERVICE_DISMISS_ALL_NOTIFICATIONS = "dismiss_all_notifications"
+ATTR_NOTIFICATION_ID = "notification_id"
+
 
 def scan_interval(options: dict) -> timedelta:
     """The polling interval from the entry options, clamped to the allowed range."""
